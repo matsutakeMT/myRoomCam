@@ -1,0 +1,8 @@
+# /etc/fstab に追記(1行)。IP・共有名は環境に合わせる
+# soft: NASが落ちたときに書き込みが永久に固まらないようにする
+# x-systemd.automount: 起動時にNASがなくても起動を止めない
+//192.168.1.50/camera  /mnt/nas  cifs  credentials=/etc/camerabot/nas.cred,uid=camerabot,gid=camerabot,file_mode=0640,dir_mode=0750,vers=3.0,soft,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=15  0  0
+
+# /etc/camerabot/nas.cred (chmod 600)
+# username=camerabot
+# password=xxxxxxxx

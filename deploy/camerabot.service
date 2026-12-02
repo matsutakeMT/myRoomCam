@@ -1,0 +1,21 @@
+# /etc/systemd/system/camerabot.service
+[Unit]
+Description=Discord camera bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=camerabot
+Group=camerabot
+SupplementaryGroups=video
+WorkingDirectory=/opt/camerabot
+EnvironmentFile=/etc/camerabot/camerabot.env
+ExecStart=/opt/camerabot/.venv/bin/python -m camerabot
+Restart=always
+RestartSec=5
+# /var/lib/camerabot を camerabot 所有で自動作成
+StateDirectory=camerabot
+
+[Install]
+WantedBy=multi-user.target

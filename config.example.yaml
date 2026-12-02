@@ -1,0 +1,44 @@
+# /etc/camerabot/config.yaml
+
+cameras:
+  # id: ファイル名やフォルダ名に使う(英小文字・数字・_ -)
+  # name: Discordの選択肢と焼き込みに表示される名前(日本語OK)
+  # device: VM内で `ls -l /dev/v4l/by-path/` を見て *-video-index0 を指定
+  - id: cam1
+    name: 玄関
+    device: /dev/v4l/by-path/pci-0000:01:1b.0-usb-0:1:1.0-video-index0
+    width: 1920
+    height: 1080
+    fps: 5          # キャプチャのfps(5秒ごとに1枚保存するので低くてよい)
+  - id: cam2
+    name: 部屋
+    device: /dev/v4l/by-path/pci-0000:01:1b.0-usb-0:2:1.0-video-index0
+    width: 1920
+    height: 1080
+    fps: 5
+
+capture:
+  interval_sec: 5               # 保存間隔
+  buffer_dir: /var/lib/camerabot/buffer
+  local_keep_hours: 2           # mp4化後もローカルにJPEGを残す時間(/timelapse 用に1時間以上)
+  jpeg_quality: 85
+  font_path: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+  font_size: 36
+  offline_after_sec: 15         # これ以上映像が取れなければ切断として通知
+
+archive:
+  nas_root: /mnt/nas/camera
+  outbox_dir: /var/lib/camerabot/outbox   # NAS未送信分の置き場
+  video_fps: 10                 # 保存するmp4の再生fps(1時間=72秒)
+  crf: 23
+  preset: veryfast
+  retention_days: 0             # NAS上の日ごとファイルの保存日数。0 = 無期限
+  merge_after: "00:05"          # 前日分を1ファイルに結合する時刻
+  nas_min_free_percent: 10      # 空き容量がこれを下回ったら通知
+  check_interval_sec: 60
+
+timelapse:
+  max_minutes: 60               # /timelapse で指定できる最大の分数
+  fps: 10
+  width: 1280                   # 送信用に縮小する幅(Discordの容量上限対策)
+  max_kbps: 4000
