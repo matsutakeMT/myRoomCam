@@ -5,11 +5,14 @@ Discordから現在の映像やタイムラプスを取り出せる。
 
 ## 機能
 
-| コマンド | 内容 | 送信先 |
+| コマンド | 内容 | 使えるサーバー |
 |---|---|---|
-| `/snap camera:` | 現在の映像(時刻焼き込み済みJPEG) | `SNAP_CHANNEL_ID` |
-| `/timelapse camera: [minutes:]` | 直近最大60分のタイムラプス(720p, 10MB以内に自動調整) | `SNAP_CHANNEL_ID` |
-| `/status` | カメラ・NASの状態(実行者だけに表示) | — |
+| `/snap camera:` | 現在の映像(時刻焼き込み済みJPEG) | Admin用・閲覧用 |
+| `/timelapse camera: [minutes:]` | 直近最大60分のタイムラプス(720p, 10MB以内に自動調整) | Admin用・閲覧用 |
+| `/status` | カメラ・NASの状態(実行者だけに表示) | Admin用のみ |
+
+- コマンドは `ADMIN_GUILD_ID`(Admin用)と `VIEWER_GUILD_IDS`(閲覧用、カンマ区切りで複数可)のサーバーにだけ登録される。それ以外のサーバーやDMでは使えない
+- `/snap` と `/timelapse` の結果はコマンドを打ったチャンネルに投稿される。使えるチャンネルやロールを絞りたい場合は、各サーバーの「サーバー設定 > 連携サービス > camerabot」で設定する
 
 `ADMIN_CHANNEL_ID` に届く通知: 起動 / カメラ切断・復帰 / NAS書き込み不可・復帰 / NAS空き容量低下 / 日次結合失敗
 
@@ -105,7 +108,8 @@ ls /mnt/nas            # アクセスするとマウントされる
 
 1. Developer Portal でアプリを作り、Bot のトークンを取得する(特権インテントは不要)
 2. OAuth2 URL Generator で scopes に `bot` と `applications.commands`、権限に `View Channels` / `Send Messages` / `Attach Files` を付けてサーバーに招待する
-3. 開発者モードでサーバーIDとチャンネルIDをコピーして `camerabot.env` に書く
+3. Admin用・閲覧用の各サーバーに招待する。閲覧用サーバーでは `applications.commands` だけでも動く(結果はコマンドの応答として投稿するため)
+4. 開発者モードでサーバーID(`ADMIN_GUILD_ID` / `VIEWER_GUILD_IDS`)と通知用チャンネルID(`ADMIN_CHANNEL_ID`)をコピーして `camerabot.env` に書く。閲覧用サーバーを増減したら Bot を再起動する
 
 ### 6. 起動
 

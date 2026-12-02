@@ -64,10 +64,15 @@ class TimelapseConfig:
 @dataclass
 class EnvConfig:
     token: str
-    snap_channel_id: int
     admin_channel_id: int
-    guild_id: int | None
+    admin_guild_id: int  # /snap /timelapse /status すべて使えるサーバー
+    viewer_guild_ids: list[int]  # /snap /timelapse だけ使えるサーバー
     upload_limit_bytes: int
+
+    @property
+    def snap_guild_ids(self) -> list[int]:
+        """/snap と /timelapse を使えるサーバー(Admin用 + 閲覧用)."""
+        return [self.admin_guild_id] + [g for g in self.viewer_guild_ids if g != self.admin_guild_id]
 
 
 @dataclass
@@ -133,13 +138,24 @@ def _req(name: str) -> str:
     return v
 
 
+def _id_list(name: str) -> list[int]:
+    raw = os.environ.get(name, "")
+    try:
+        return [int(s) for s in re.split(r"[,\s]+", raw) if s]
+    except ValueError as e:
+        raise RuntimeError(f"環境変数 {name} はサーバーIDをカンマ区切りで書いてください: {raw!r}") from e
+
+
 def load_env() -> EnvConfig:
-    guild = os.environ.get("DISCORD_GUILD_ID")
+    # 旧設定 DISCORD_GUILD_ID もAdmin用サーバーとして受け付ける
+    admin_guild = os.environ.get("ADMIN_GUILD_ID") or os.environ.get("DISCORD_GUILD_ID")
+    if not admin_guild:
+        raise RuntimeError("環境変数 ADMIN_GUILD_ID が設定されていません")
     return EnvConfig(
         token=_req("DISCORD_TOKEN"),
-        snap_channel_id=int(_req("SNAP_CHANNEL_ID")),
         admin_channel_id=int(_req("ADMIN_CHANNEL_ID")),
-        guild_id=int(guild) if guild else None,
+        admin_guild_id=int(admin_guild),
+        viewer_guild_ids=_id_list("VIEWER_GUILD_IDS"),
         upload_limit_bytes=int(float(os.environ.get("DISCORD_UPLOAD_LIMIT_MB", "10")) * 1024 * 1024),
     )
 

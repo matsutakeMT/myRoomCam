@@ -69,12 +69,14 @@ class CameraBot(discord.Client):
         self.recorder.start()
         self._spawn(self.archiver.run_forever())
 
-        if self.env.guild_id:
-            guild = discord.Object(id=self.env.guild_id)
-            self.tree.copy_global_to(guild=guild)
-            await self.tree.sync(guild=guild)
-        else:
-            await self.tree.sync()  # グローバル登録は反映に時間がかかることがある
+        # コマンドは許可したサーバーにだけ登録する(他のサーバーやDMには出てこない)
+        for gid in self.env.snap_guild_ids:
+            try:
+                await self.tree.sync(guild=discord.Object(id=gid))
+            except discord.HTTPException:
+                log.exception("サーバー %s へのコマンド登録に失敗(Botが参加していない?)", gid)
+        # 以前グローバル登録したコマンドが残っていれば消す
+        await self.tree.sync()
 
     def _spawn(self, coro):
         t = asyncio.create_task(coro)
@@ -103,9 +105,6 @@ class CameraBot(discord.Client):
         except Exception:
             log.exception("管理用チャンネルへの通知に失敗: %s", text)
 
-    async def snap_channel(self) -> discord.abc.Messageable:
-        return await self._channel(self.env.snap_channel_id)
-
     # ---- タイムラプス --------------------------------------------------
     async def build_timelapse(self, cam_id: str, minutes: int) -> tuple[bytes, int] | None:
         since = datetime.now() - timedelta(minutes=minutes)
@@ -128,61 +127,79 @@ class CameraBot(discord.Client):
         raise FFmpegError("アップロード上限に収まりませんでした")
 
 
+async def _guard(interaction: discord.Interaction, allowed: list[int]) -> bool:
+    """許可されたサーバー以外からの実行を断る(登録先を絞っているので通常は起きない)."""
+    if interaction.guild_id in allowed:
+        return True
+    log.warning("許可されていない場所からの実行: guild=%s user=%s", interaction.guild_id, interaction.user)
+    await interaction.response.send_message("このサーバーでは使えません。", ephemeral=True)
+    return False
+
+
 def register_commands(bot: CameraBot):
     choices = [app_commands.Choice(name=c.name, value=c.id) for c in bot.cfg.cameras]
     max_min = bot.cfg.timelapse.max_minutes
+    snap_ids = bot.env.snap_guild_ids
+    admin_ids = [bot.env.admin_guild_id]
+    snap_guilds = [discord.Object(id=g) for g in snap_ids]
+    admin_guilds = [discord.Object(id=g) for g in admin_ids]
 
-    @bot.tree.command(name="snap", description="カメラの現在の映像を撮影して送信します")
+    # 画像・動画はコマンドを打ったチャンネルにそのまま投稿する(実行者はDiscordが表示する)
+    @bot.tree.command(name="snap", description="カメラの現在の映像を撮影して送信します", guilds=snap_guilds)
     @app_commands.describe(camera="撮影するカメラ")
     @app_commands.choices(camera=choices)
     async def snap(interaction: discord.Interaction, camera: app_commands.Choice[str]):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not await _guard(interaction, snap_ids):
+            return
         cam = bot.cfg.camera(camera.value)
         item = bot.workers[cam.id].latest()
         if item is None:
-            await interaction.followup.send(f"⚠️ カメラ「{cam.name}」から映像を取得できません。", ephemeral=True)
+            await interaction.response.send_message(
+                f"⚠️ カメラ「{cam.name}」から映像を取得できません。", ephemeral=True)
             return
+        await interaction.response.defer(thinking=True)
         frame, ts = item
         data = await asyncio.to_thread(bot.overlay.render_jpeg, frame,
                                        Overlay.label(cam.name, ts), bot.cfg.capture.jpeg_quality)
-        ch = await bot.snap_channel()
-        msg = await ch.send(
-            f"📷 **{cam.name}** {ts:%Y-%m-%d %H:%M:%S}(実行: {interaction.user.mention})",
+        await interaction.followup.send(
+            f"📷 **{cam.name}** {ts:%Y-%m-%d %H:%M:%S}",
             file=discord.File(io.BytesIO(data), filename=f"{cam.id}_{ts:%Y%m%d_%H%M%S}.jpg"),
             allowed_mentions=NO_MENTIONS,
         )
-        await interaction.followup.send(f"送信しました: {msg.jump_url}", ephemeral=True)
 
-    @bot.tree.command(name="timelapse", description=f"直近の映像をタイムラプスにして送信します(最大{max_min}分)")
+    @bot.tree.command(name="timelapse", description=f"直近の映像をタイムラプスにして送信します(最大{max_min}分)",
+                      guilds=snap_guilds)
     @app_commands.describe(camera="対象のカメラ", minutes=f"何分前からか(1〜{max_min}、既定 {max_min})")
     @app_commands.choices(camera=choices)
     async def timelapse(interaction: discord.Interaction, camera: app_commands.Choice[str],
                         minutes: app_commands.Range[int, 1, max_min] = max_min):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not await _guard(interaction, snap_ids):
+            return
+        await interaction.response.defer(thinking=True)
         cam = bot.cfg.camera(camera.value)
         try:
             result = await bot.build_timelapse(cam.id, minutes)
         except (FFmpegError, OSError) as e:
             log.exception("timelapse failed")
-            await interaction.followup.send(f"⚠️ タイムラプスの作成に失敗しました: {e}", ephemeral=True)
+            await interaction.followup.send(f"⚠️ タイムラプスの作成に失敗しました: {e}")
             return
         if result is None:
-            await interaction.followup.send(f"⚠️ 「{cam.name}」の直近{minutes}分の映像がありません。", ephemeral=True)
+            await interaction.followup.send(f"⚠️ 「{cam.name}」の直近{minutes}分の映像がありません。")
             return
         data, n = result
         end = datetime.now()
         start = end - timedelta(minutes=minutes)
-        ch = await bot.snap_channel()
-        msg = await ch.send(
+        await interaction.followup.send(
             f"🎞️ **{cam.name}** {start:%m/%d %H:%M}〜{end:%H:%M} のタイムラプス"
-            f"({n}枚, {bot.cfg.timelapse.fps}fps)(実行: {interaction.user.mention})",
+            f"({n}枚, {bot.cfg.timelapse.fps}fps)",
             file=discord.File(io.BytesIO(data), filename=f"{cam.id}_{start:%Y%m%d_%H%M}_{minutes}min.mp4"),
             allowed_mentions=NO_MENTIONS,
         )
-        await interaction.followup.send(f"送信しました: {msg.jump_url}", ephemeral=True)
 
-    @bot.tree.command(name="status", description="カメラとNASの状態を表示します")
+    @bot.tree.command(name="status", description="カメラとNASの状態を表示します", guilds=admin_guilds)
     async def status(interaction: discord.Interaction):
+        if not await _guard(interaction, admin_ids):
+            return
         lines = []
         for cam in bot.cfg.cameras:
             w = bot.workers[cam.id]
